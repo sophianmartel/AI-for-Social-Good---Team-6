@@ -6,6 +6,8 @@ Who is affected, and what specifically breaks down for them today?
 
 ## AI Capability
 Which lab capability addresses the failure point, and why does it fit?
+- Text Generation : Gemini can pull deadlines, award amounts, and requirements to create an organized timeline of tasks in one place when pasting heavy blocks of text from different scholarship webpages. 
+
 
 ## Workflow 
 What goes in, what does the AI do, what comes out, and who acts on the output? Provide screenshots to make it more visual.
