@@ -21,7 +21,9 @@ The Ai will also check for missing information (like past deadlines) and flag th
 
 
 ## Edge Case Test
-One specific failure that you chose to address after the edge case test.
+We tested our scholarship planner with a sample application that required certified mail and was due the next day at 5 p.m. The listing didn’t say whether the application had to be postmarked or received by that time. Gemini still put mailing at the top of the timeline. A student could follow that plan, mail the application before 5 p.m., and miss the deadline if the scholarship office needed to receive it by then.
+
+We decided to flag unclear mailing deadlines as Needs Verification and leave the mailing task out of the timeline until the student confirms the rule. In our local retest, the revised rule held back the sample application and let a scholarship with a clear online deadline proceed to the planning step.
 
 ## Oversight and Tradeoff 
 Where does human review occur? What can be a tradeoff using AI capability in your system (vs. human work)?
