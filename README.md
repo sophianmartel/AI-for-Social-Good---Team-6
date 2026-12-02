@@ -26,4 +26,14 @@ One specific failure that you chose to address after the edge case test.
 ## Oversight and Tradeoff 
 Where does human review occur? What can be a tradeoff using AI capability in your system (vs. human work)?
 
+- Human review occurs after the scholarship summary and timeline are created. The student must confirm that the  deadlines, award amounts, and requirements are accurate by checking the official scholarship website or application portal.
+
+- Human review is especially important when:
+  - A deadline has already passed.
+  - The information contains conflicting dates.
+  - A requirement is missing or unclear.
+  - The scholarship appears more than once.
+  - The submission instructions involve physical mail or official documents.
+One tradeoff is that AI can organize information much faster than a person, but it may misunderstand unclear wording or incorrectly interpret dates. The system saves time, but it cannot replace the student’s responsibility to verify important scholarship information. A missed deadline or incorrect requirement could result in lost funding, so the final decision should always remain with the student.
+
 **ANSWER ALL THESE SUB HEADINGS BEFORE SUBMITTING**
