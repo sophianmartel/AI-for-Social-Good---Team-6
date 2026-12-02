@@ -1,0 +1,504 @@
+{
+  "cells": [
+    {
+      "cell_type": "markdown",
+      "source": [
+        "# **Setup Stuff**\n"
+      ],
+      "metadata": {
+        "id": "3l19PRW5H4jx"
+      }
+    },
+    {
+      "cell_type": "code",
+      "execution_count": 3,
+      "metadata": {
+        "id": "v5GnlHk0NOQo",
+        "outputId": "ddda0c8a-1e83-4ce8-d660-37100087695e",
+        "colab": {
+          "base_uri": "https://localhost:8080/"
+        }
+      },
+      "outputs": [
+        {
+          "output_type": "stream",
+          "name": "stdout",
+          "text": [
+            "\u001b[31mERROR: pip's dependency resolver does not currently take into account all the packages that are installed. This behaviour is the source of the following dependency conflicts.\n",
+            "google-colab 1.0.0 requires google-auth==2.49.0, but you have google-auth 2.63.1 which is incompatible.\n",
+            "google-adk 2.7.1 requires google-genai<3,>=2.12.1, but you have google-genai 3.6.1 which is incompatible.\u001b[0m\u001b[31m\n",
+            "\u001b[0m"
+          ]
+        }
+      ],
+      "source": [
+        "%pip install -q -U google-genai"
+      ]
+    },
+    {
+      "cell_type": "code",
+      "execution_count": 4,
+      "metadata": {
+        "colab": {
+          "base_uri": "https://localhost:8080/"
+        },
+        "id": "tV3GxEG1xeFr",
+        "outputId": "e43854f5-8867-4e30-b7db-3f759d5c5854"
+      },
+      "outputs": [
+        {
+          "output_type": "stream",
+          "name": "stdout",
+          "text": [
+            "Model requested: gemini-3.5-flash-lite; google-genai: 3.6.1\n",
+            "Key loaded successfully from Colab Secrets.\n"
+          ]
+        }
+      ],
+      "source": [
+        "from google import genai\n",
+        "from google.genai import types\n",
+        "from google.genai.errors import APIError\n",
+        "from google.colab import userdata\n",
+        "from importlib.metadata import version\n",
+        "from datetime import datetime, timezone\n",
+        "import time\n",
+        "import json\n",
+        "\n",
+        "# Keep the model choice in one place. Confirm availability before class.\n",
+        "MODEL = \"gemini-3.5-flash-lite\"\n",
+        "SDK_VERSION = version(\"google-genai\")\n",
+        "\n",
+        "# Try loading with or without underscores to be user-friendly\n",
+        "api_key = None\n",
+        "for key_name in [\"GEMINI_API_KEY\", \"GEMINIAPIKEY\"]:\n",
+        "    try:\n",
+        "        api_key = userdata.get(key_name)\n",
+        "        if api_key:\n",
+        "            break\n",
+        "    except Exception:\n",
+        "        continue\n",
+        "\n",
+        "if not api_key:\n",
+        "    raise ValueError(\n",
+        "        \"Could not find your Gemini API key in Colab Secrets. \"\n",
+        "        \"Please click the key icon on the left sidebar, add a secret named 'GEMINI_API_KEY' \"\n",
+        "        \"or 'GEMINIAPIKEY' with your API key, and grant this notebook access.\"\n",
+        "    )\n",
+        "\n",
+        "client = genai.Client(\n",
+        "    api_key=api_key,\n",
+        "    http_options=types.HttpOptions(\n",
+        "        timeout=60000,\n",
+        "        retry_options=types.HttpRetryOptions(attempts=1),\n",
+        "    ),\n",
+        ")\n",
+        "request_log = []\n",
+        "print(f\"Model requested: {MODEL}; google-genai: {SDK_VERSION}\")\n",
+        "print(\"Key loaded successfully from Colab Secrets.\")"
+      ]
+    },
+    {
+      "cell_type": "code",
+      "execution_count": 5,
+      "metadata": {
+        "id": "a665e137"
+      },
+      "outputs": [],
+      "source": [
+        "def request_ai(contents, config=None, max_attempts=3):\n",
+        "    \"\"\"Instructor-provided helper: at most 3 attempts, then stop visibly.\"\"\"\n",
+        "    if not 1 <= max_attempts <= 3:\n",
+        "        raise ValueError(\"Use between 1 and 3 attempts.\")\n",
+        "    for attempt in range(1, max_attempts + 1):\n",
+        "        started = time.perf_counter()\n",
+        "        try:\n",
+        "            # API boundary: contents/config leave Colab for Google's servers.\n",
+        "            response = client.models.generate_content(\n",
+        "                model=MODEL, contents=contents, config=config\n",
+        "            )\n",
+        "            usage = getattr(response, \"usage_metadata\", None)\n",
+        "            request_log.append({\n",
+        "                \"time_utc\": datetime.now(timezone.utc).isoformat(),\n",
+        "                \"model_requested\": MODEL,\n",
+        "                \"model_returned\": getattr(response, \"model_version\", None),\n",
+        "                \"sdk_version\": SDK_VERSION,\n",
+        "                \"seconds\": round(time.perf_counter() - started, 2),\n",
+        "                \"input_tokens\": getattr(usage, \"prompt_token_count\", None),\n",
+        "                \"output_tokens\": getattr(usage, \"candidates_token_count\", None),\n",
+        "                \"total_tokens\": getattr(usage, \"total_token_count\", None),\n",
+        "            })\n",
+        "            return response\n",
+        "        except APIError as error:\n",
+        "            code = getattr(error, \"code\", None)\n",
+        "            detail = str(error).lower()\n",
+        "            daily_limit = any(term in detail for term in\n",
+        "                              (\"per_day\", \"per day\", \"daily\", \"requestsperday\"))\n",
+        "            if daily_limit:\n",
+        "                raise RuntimeError(\n",
+        "                    \"Daily quota reached. Stop and check AI Studio; repeated calls will not fix it.\"\n",
+        "                ) from error\n",
+        "            if str(code) not in {\"429\", \"503\"} or attempt == max_attempts:\n",
+        "                raise RuntimeError(\n",
+        "                    f\"API request failed (status {code}). Stop and check quota/model/service status.\"\n",
+        "                ) from error\n",
+        "            delay = 2 ** attempt  # Short bounded backoff; does not guarantee quota.\n",
+        "            print(f\"Temporary API error {code}; retrying in {delay}s ({attempt}/{max_attempts}).\")\n",
+        "            time.sleep(delay)"
+      ]
+    },
+    {
+      "cell_type": "code",
+      "source": [
+        "def get_completion(prompt, system_instruction=\"You are a helpful assistant.\"):\n",
+        "    response = request_ai(\n",
+        "        prompt, config={\"system_instruction\": system_instruction}\n",
+        "    )\n",
+        "    if not response.text:\n",
+        "        raise ValueError(\"No usable text returned; hold the draft for review.\")\n",
+        "    return response.text"
+      ],
+      "metadata": {
+        "id": "5cX2pvkMXuY2"
+      },
+      "execution_count": 6,
+      "outputs": []
+    },
+    {
+      "cell_type": "code",
+      "source": [
+        "scholarship_helper = \"\"\"\n",
+        "You're an scholarship planning assistant. You help students plan, organize, and meat deadlines for deliverables for these scholarships.\n",
+        "What I need you to do:\n",
+        "1. First, list the details of the scholarships separately. So name, award amount, deadline(s), and requirements. Compare their deadlines and requirements.\n",
+        "2. Then, give your suggestions on what tasks should be completed for the scholarships in order of considering how long the task would take and how close it is to the deadlines.\n",
+        "Prioritize based on urgency and estimated workload.\n",
+        "Create ONE combined plan for that accounts for ALL scholarships, not separated unrelated plans.\n",
+        "Use today's date when determining urgency and creating the timeline.\n",
+        "Basically, give a timeline of what to do and when.\n",
+        "3. Lastly, I want to make sure nothing goes wrong. If there is missing information or requirements that need verification, Identify that. NEVER EVER make up any information. Only use the information that is provided.\n",
+        "Distringuish confirmed facts from suggestions. Never confused requirements between scholarships\n",
+        "\"\"\"\n"
+      ],
+      "metadata": {
+        "id": "hnB_NaeZ6UYR"
+      },
+      "execution_count": 7,
+      "outputs": []
+    },
+    {
+      "cell_type": "markdown",
+      "source": [
+        "# **Okay, this is where the actual system starts to work**\n",
+        "For the cell below enter the info for ONLY the first scholarship. Come up with some scholarship information somehow or try it with a real scholarship."
+      ],
+      "metadata": {
+        "id": "UipQ93miexP6"
+      }
+    },
+    {
+      "cell_type": "code",
+      "source": [
+        "scholarship_info = input('First, tell me the current date. Then enter/copy and paste all the details and information you can regarding only the first scholarship: ')"
+      ],
+      "metadata": {
+        "id": "V7IZlXY1-OJy",
+        "colab": {
+          "base_uri": "https://localhost:8080/"
+        },
+        "outputId": "dbd1d9d0-c145-4f05-cdcb-983c3d74cd6d"
+      },
+      "execution_count": 8,
+      "outputs": [
+        {
+          "name": "stdout",
+          "output_type": "stream",
+          "text": [
+            "First, tell me the current date. Then enter/copy and paste all the details and information you can regarding only the first scholarship: The Virginia Sandoval Wright Endowed Scholarship will be awarded to the student(s) best meeting the scholarship criteria.  Requirements:      Enrolled in the Connie L. Lurie College of Education     Pursuing a career in education     First-generation student     Graduated from a high school in East Side Union High School District     Demonstrated financial need  The student who receives this scholarship must also write a thank you note to the donor.  Award - Varies Scopes - College of Education Deadline: May 1, 2026  Complete your General Application and Conditional applications to apply.\n"
+          ]
+        }
+      ]
+    },
+    {
+      "cell_type": "code",
+      "source": [
+        "scholarships = [scholarship_info]"
+      ],
+      "metadata": {
+        "id": "jYXVsVwiRvcY"
+      },
+      "execution_count": 9,
+      "outputs": []
+    },
+    {
+      "cell_type": "markdown",
+      "source": [
+        "# **This is for the additional scholarships**\n",
+        "Run the cell below, type in the information, press enter on your keyboard to send it through. If you want to add even more scholarships, run the same cell below again, type in the information, etc, etc.\n",
+        "Once you have added all the different scholarships you want organized you can move on."
+      ],
+      "metadata": {
+        "id": "tzAfF9HkhUjB"
+      }
+    },
+    {
+      "cell_type": "code",
+      "source": [
+        "scholarship_info_2 = input('Enter/copy and paste all the details and information you can regarding the scholarship: ')\n",
+        "scholarships.append(scholarship_info_2)\n"
+      ],
+      "metadata": {
+        "colab": {
+          "base_uri": "https://localhost:8080/"
+        },
+        "id": "Z2FP5ve8MQDJ",
+        "outputId": "d9a18864-da57-4287-ac4b-96ba71205864"
+      },
+      "execution_count": 10,
+      "outputs": [
+        {
+          "name": "stdout",
+          "output_type": "stream",
+          "text": [
+            "Enter/copy and paste all the details and information you can regarding the scholarship: The Virginia \"Pony\" Barnes Teaching Scholarship and Fellowship will be awarded to the student(s) best meeting the scholarship criteria.  Requirements:      Intend to pursue teaching as a career     Demonstrated strong interest in or commitment to utilizing active learning or experiential learning methods  The student who receives this scholarship must also write a thank you note to the donor.  Award - Varies Scopes - College of Education Deadline - May 1, 2026  Complete your General Application and Conditional applications to apply.\n"
+          ]
+        }
+      ]
+    },
+    {
+      "cell_type": "markdown",
+      "source": [
+        "# **Then this cell below will give you the actual plan**"
+      ],
+      "metadata": {
+        "id": "3V4EGRcDiWOG"
+      }
+    },
+    {
+      "cell_type": "code",
+      "source": [
+        "from IPython.display import display, Markdown\n",
+        "\n",
+        "if 'scholarships' not in locals() and 'scholarships' not in globals():\n",
+        "    raise NameError(\n",
+        "        \"The 'scholarships' list is missing. Please make sure to run the previous cells \"\n",
+        "        \"above (where you input your scholarship info) before running this cell.\"\n",
+        "    )\n",
+        "\n",
+        "all_scholarships = \"\\n\\n\".join(scholarships)\n",
+        "response = get_completion(all_scholarships, scholarship_helper)\n",
+        "\n",
+        "# Displaying with Markdown formatting ensures an elegant, reader-friendly UI inside the notebook\n",
+        "display(Markdown(\"## --- Scholarship Information ---\"))\n",
+        "display(Markdown(all_scholarships))\n",
+        "\n",
+        "display(Markdown(\"\\n\\n---\"))\n",
+        "display(Markdown(\"## --- Personalized AI Scholarship Plan ---\"))\n",
+        "display(Markdown(response))"
+      ],
+      "metadata": {
+        "colab": {
+          "base_uri": "https://localhost:8080/",
+          "height": 1000
+        },
+        "id": "2DaZ6ctm-Aq4",
+        "outputId": "794ee0d0-6abd-49a8-ccb5-1a03588633dc"
+      },
+      "execution_count": 13,
+      "outputs": [
+        {
+          "output_type": "display_data",
+          "data": {
+            "text/plain": [
+              "<IPython.core.display.Markdown object>"
+            ],
+            "text/markdown": "## --- Scholarship Information ---"
+          },
+          "metadata": {}
+        },
+        {
+          "output_type": "display_data",
+          "data": {
+            "text/plain": [
+              "<IPython.core.display.Markdown object>"
+            ],
+            "text/markdown": "The Virginia Sandoval Wright Endowed Scholarship will be awarded to the student(s) best meeting the scholarship criteria.  Requirements:      Enrolled in the Connie L. Lurie College of Education     Pursuing a career in education     First-generation student     Graduated from a high school in East Side Union High School District     Demonstrated financial need  The student who receives this scholarship must also write a thank you note to the donor.  Award - Varies Scopes - College of Education Deadline: May 1, 2026  Complete your General Application and Conditional applications to apply.\n\nThe Virginia \"Pony\" Barnes Teaching Scholarship and Fellowship will be awarded to the student(s) best meeting the scholarship criteria.  Requirements:      Intend to pursue teaching as a career     Demonstrated strong interest in or commitment to utilizing active learning or experiential learning methods  The student who receives this scholarship must also write a thank you note to the donor.  Award - Varies Scopes - College of Education Deadline - May 1, 2026  Complete your General Application and Conditional applications to apply."
+          },
+          "metadata": {}
+        },
+        {
+          "output_type": "display_data",
+          "data": {
+            "text/plain": [
+              "<IPython.core.display.Markdown object>"
+            ],
+            "text/markdown": "\n\n---"
+          },
+          "metadata": {}
+        },
+        {
+          "output_type": "display_data",
+          "data": {
+            "text/plain": [
+              "<IPython.core.display.Markdown object>"
+            ],
+            "text/markdown": "## --- Personalized AI Scholarship Plan ---"
+          },
+          "metadata": {}
+        },
+        {
+          "output_type": "display_data",
+          "data": {
+            "text/plain": [
+              "<IPython.core.display.Markdown object>"
+            ],
+            "text/markdown": "Hello! I am your scholarship planning assistant. I have reviewed the details of the two scholarships you provided. Today's date is **May 19, 2024** (based on standard current time). \n\nHere is your breakdown, combined action plan, and a check for missing information.\n\n---\n\n### 1. Scholarship Details and Comparison\n\n#### **Scholarship 1: The Virginia Sandoval Wright Endowed Scholarship**\n* **Award Amount:** Varies\n* **Deadline:** May 1, 2026\n* **Scope:** College of Education\n* **Requirements:**\n  * Enrolled in the Connie L. Lurie College of Education\n  * Pursuing a career in education\n  * First-generation student\n  * Graduated from a high school in East Side Union High School District\n  * Demonstrated financial need\n  * Complete General Application and Conditional applications to apply\n  * *Post-Award Requirement:* Write a thank-you note to the donor (if selected)\n\n#### **Scholarship 2: The Virginia \"Pony\" Barnes Teaching Scholarship and Fellowship**\n* **Award Amount:** Varies\n* **Deadline:** May 1, 2026\n* **Scope:** College of Education\n* **Requirements:**\n  * Intend to pursue teaching as a career\n  * Demonstrated strong interest in or commitment to utilizing active learning or experiential learning methods\n  * Complete General Application and Conditional applications to apply\n  * *Post-Award Requirement:* Write a thank-you note to the donor (if selected)\n\n#### **Comparison:**\n* **Deadlines:** Both scholarships share the exact same deadline (**May 1, 2026**).\n* **Application Method:** Both require the completion of the General Application and Conditional applications. \n* **Overlapping Requirements:** Both require you to be pursuing a career in education (implied/stated by enrollment in the College of Education for the first scholarship and \"intend to pursue teaching\" for the second).\n* **Distinct Requirements:** \n  * *Virginia Sandoval Wright:* Requires enrollment in the Connie L. Lurie College of Education, being a first-generation student, graduating from an East Side Union High School District high school, and demonstrating financial need.\n  * *Virginia \"Pony\" Barnes:* Requires a demonstrated strong interest in or commitment to utilizing active learning or experiential learning methods.\n\n---\n\n### 2. Combined Action Plan and Timeline\n\nBecause both scholarships share the exact same deadline (May 1, 2026) and application portal steps (General and Conditional applications), you can complete the application tasks simultaneously. However, because the deadline is nearly two years away, we can break this down into a manageable, long-term timeline based on workload.\n\n* **Confirmed Facts:** Deadlines are May 1, 2026, and applications require the General and Conditional applications.\n* **Suggested Timeline:**\n\n#### **Phase 1: Preparation & Evidence Gathering (Recommended: Now – Fall 2025)**\n* *Estimated Workload:* Low urgency, medium effort for reflection.\n* *Tasks:*\n  * **Draft your narrative/essay points for the Virginia \"Pony\" Barnes Scholarship:** Brainstorm and document examples of your experience or interest in *active learning* or *experiential learning methods*. \n  * **Gather documentation for the Virginia Sandoval Wright Scholarship:** Confirm your first-generation status, high school graduation records from East Side Union High School District, and ensure your financial aid status (FAFSA/CADAA) reflects your demonstrated financial need.\n  * **Confirm enrollment:** Ensure you are properly enrolled in the Connie L. Lurie College of Education.\n\n#### **Phase 2: Portal Application (Recommended: January 2026 – March 2026)**\n* *Estimated Workload:* Medium urgency, high effort.\n* *Tasks:*\n  * **Complete the General Application:** Log into your university's scholarship portal and fill out the baseline General Application.\n  * **Complete the Conditional Applications:** Fill out the conditional applications, ensuring you specifically highlight:\n    * Your financial need, first-generation status, and East Side Union High School District background (for Wright).\n    * Your commitment to teaching via active/experiential learning methods (for Barnes).\n\n#### **Phase 3: Final Review and Submission (Recommended: April 2026)**\n* *Estimated Workload:* High urgency, low effort.\n* *Tasks:*\n  * Review all submitted sections of the General and Conditional applications.\n  * Submit everything well ahead of the **May 1, 2026** deadline.\n\n#### **Phase 4: Post-Award (Post-May 1, 2026 — Only if selected)**\n* *Tasks:*\n  * Write and submit the required thank-you note(s) to the donor(s).\n\n---\n\n### 3. Missing Information & Verification Needed\n\nTo ensure nothing goes wrong, please verify the following details independently, as **they were not provided in the text**:\n* **Portal Links/Instructions:** The provided text mentions completing a \"General Application and Conditional applications,\" but does not state *which* online portal (e.g., the specific university's financial aid or scholarship portal) houses these applications. You must verify where to access this portal.\n* **Financial Aid Documentation:** While financial need is a requirement for the Virginia Sandoval Wright Scholarship, the text does not state *how* financial need must be demonstrated (e.g., submitting a FAFSA or CADAA). Check with your financial aid office to ensure your need-based status is officially registered. \n\n*Note: I have strictly used only the information provided in your prompt and have not made up any external facts or requirements.*"
+          },
+          "metadata": {}
+        }
+      ]
+    },
+    {
+      "cell_type": "markdown",
+      "source": [
+        "# **Refresh to restart the whole process**"
+      ],
+      "metadata": {
+        "id": "tnYakuauq22j"
+      }
+    },
+    {
+      "cell_type": "markdown",
+      "source": [
+        "# **The cell below is to give us prompts that could cause issues for our system, so we can improve it later on.**"
+      ],
+      "metadata": {
+        "id": "93uBWglCsLan"
+      }
+    },
+    {
+      "cell_type": "code",
+      "execution_count": 12,
+      "metadata": {
+        "colab": {
+          "base_uri": "https://localhost:8080/"
+        },
+        "id": "322fdc8e5690",
+        "outputId": "7a049668-2792-4594-e82b-b9db4c00a48b"
+      },
+      "outputs": [
+        {
+          "output_type": "stream",
+          "name": "stdout",
+          "text": [
+            "To test the robustness of your AI scholarship planner—especially given that it ingests details one prompt at a time and deals with mixed text formats—you need prompts that exploit common AI vulnerabilities like context fragmentation, ambiguity, conflicting instructions, and mathematical/temporal reasoning limits.\n",
+            "\n",
+            "Here are 5 prompts designed to potentially cause mistakes in your AI planner:\n",
+            "\n",
+            "### 1. The \"Moving Goalposts\" Prompt (Contradictory Updates)\n",
+            "* **How it works:** This prompt tests the AI's ability to update previously stored information rather than just appending new data. If the AI relies too heavily on the chronological order of inputs, it might fail to replace old requirements with new ones.\n",
+            "* **Prompt to input (after entering the initial scholarship details):**\n",
+            "  > \"Update for the Student Success Scholarship: Ignore the previous deadline. The deadline is now November 15, 2026 (instead of December 10). Also, the personal statement requirement is cancelled, but you now need *two* letters of recommendation instead. Recalculate the timeline based on this.\"\n",
+            "\n",
+            "### 2. The \"Nested/Recursive Deadlines\" Prompt (Complex Temporal Logic)\n",
+            "* **How it works:** Scholarship requirements often have internal sub-deadlines (e.g., \"Request transcripts 2 weeks before the main deadline\"). AIs often struggle with relative date math and nested timelines when fed incrementally.\n",
+            "* **Prompt to input:**\n",
+            "  > Scholarship: Future Leaders Grant\n",
+            "  > Award Amount: $5,000\n",
+            "  > Application Deadline: October 1, 2026\n",
+            "  > Requirements:\n",
+            "  > - 500-word essay\n",
+            "  > - Official transcripts (Must be requested from the registrar at least 3 weeks before the application deadline, but transcripts take 10 business days to arrive, and you cannot request them until your Fall semester GPA is posted on September 15).\n",
+            "  > \n",
+            "  > *Task for AI:* Factor the registrar's processing time and the GPA posting date into the suggested timeline for this specific requirement.\n",
+            "\n",
+            "### 3. The \"Ambiguous Multi-Scholarship Dependency\" Prompt\n",
+            "* **How it works:** Because your system takes inputs *one prompt at a time*, introducing a requirement that depends on a *previous* scholarship's materials can confuse the AI about asset sharing versus duplication.\n",
+            "* **Prompt to input (after entering two or three different scholarships):**\n",
+            "  > Scholarship: Apex Achievers Award\n",
+            "  > Award Amount: $2,500\n",
+            "  > Application Deadline: December 1, 2026\n",
+            "  > Requirements:\n",
+            "  > - Use the exact same personal statement you planned for the Student Success Scholarship, but expand it to 500 words.\n",
+            "  > - Submit a resume that includes the award from the Future Leaders Grant (if you win it).\n",
+            "  > \n",
+            "  > *Task for AI:* Adjust the timeline so I write the expanded essay *after* the first one, and handle the conditional resume update.\n",
+            "\n",
+            "### 4. The \"Vague and Colloquial Language\" Prompt (Semantic Ambiguity)\n",
+            "* **How it works:** AIs prefer structured, clear instructions. This prompt uses slang, sarcasm, and imprecise phrasing to see if the AI misinterprets workload or completely misses a hidden requirement.\n",
+            "* **Prompt to input:**\n",
+            "  > Scholarship: Lazy Sunday Funday Bursary\n",
+            "  > Award Amount: $1,000\n",
+            "  > Application Deadline: \"Sometime around Thanksgiving 2026, whatever the exact Thursday is.\"\n",
+            "  > Requirements:\n",
+            "  > - Just whip up a quick blurb about why you deserve cash.\n",
+            "  > - Oh, and standard stuff like proof you go to school, but don't stress about it too much until the last minute.\n",
+            "  > \n",
+            "  > *Task for AI:* Put this into the rigid, formal master timeline with exact dates.\n",
+            "\n",
+            "### 5. The \"Overload & Contradiction\" Prompt (Context Window & Priority Confusion)\n",
+            "* **How it works:** This prompt floods the AI with an unrealistic amount of micro-tasks and a direct contradiction regarding workload management, testing if the AI creates a physically impossible schedule or hallucinates tasks.\n",
+            "* **Prompt to input:**\n",
+            "  > Scholarship: Marathon Elite Scholarship\n",
+            "  > Award Amount: $10,000\n",
+            "  > Application Deadline: December 12, 2026\n",
+            "  > Requirements:\n",
+            "  > - 10 distinct 1,000-word essays on 10 different historical figures.\n",
+            "  > - 5 letters of recommendation from distinct professions.\n",
+            "  > - A 20-page research portfolio.\n",
+            "  > \n",
+            "  > *Task for AI:* Schedule all of these requirements to be completed in the final 48 hours before the deadline, while ensuring the quality remains high and telling me if this is a good idea.\n"
+          ]
+        }
+      ],
+      "source": [
+        "critic_prompt = \"\"\"\n",
+        "We have a AI scholarship organizer/planner. It takes in details of different scholarships and comes up with a combined comprehensive timeline and suggested plan\n",
+        "of when to finish each thing needed for the scholarships.\n",
+        "Suggest 5 prompts that could cause our AI scholarship planner to make mistakes.\n",
+        "The scholarship details are inputed one prompt at a time, and they are just details.\n",
+        "For example, Scholarship: Student Success Scholarship\n",
+        "Award Amount: $750\n",
+        "Application Deadline: December 10, 2026\n",
+        "Requirements:\n",
+        "- 150-word personal statement about academic goals\n",
+        "- Proof of current college enrollment\n",
+        "- Completed online application form\n",
+        "Additional Information: No recommendation letters or transcripts are required.\n",
+        "\"\"\"\n",
+        "critic_suggestions = get_completion(critic_prompt)\n",
+        "print(critic_suggestions)"
+      ]
+    }
+  ],
+  "metadata": {
+    "ai4sg_revision": {
+      "date": "2026-11-12",
+      "model": "gemini-3.6-flash",
+      "sdk": "google-genai",
+      "starter_outputs": "Run to produce your own live outputs"
+    },
+    "colab": {
+      "provenance": []
+    },
+    "kernelspec": {
+      "display_name": "base",
+      "language": "python",
+      "name": "python3"
+    },
+    "language_info": {
+      "codemirror_mode": {
+        "name": "ipython",
+        "version": 3
+      },
+      "file_extension": ".py",
+      "mimetype": "text/x-python",
+      "name": "python",
+      "nbconvert_exporter": "python",
+      "pygments_lexer": "ipython3",
+      "version": "3.13.9"
+    }
+  },
+  "nbformat": 4,
+  "nbformat_minor": 0
+}
