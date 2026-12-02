@@ -37,5 +37,3 @@ Where does human review occur? What can be a tradeoff using AI capability in you
   - The scholarship appears more than once.
   - The submission instructions involve physical mail or official documents.
 One tradeoff is that AI can organize information much faster than a person, but it may misunderstand unclear wording or incorrectly interpret dates. The system saves time, but it cannot replace the student’s responsibility to verify important scholarship information. A missed deadline or incorrect requirement could result in lost funding, so the final decision should always remain with the student.
-
-**ANSWER ALL THESE SUB HEADINGS BEFORE SUBMITTING**
